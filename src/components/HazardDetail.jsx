@@ -40,7 +40,7 @@ function roadShapeOf(name = '') {
 function friendlyTipsError(err) {
   const msg = err?.message || '';
   if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
-    return 'AI 서버(localhost:8000)에 연결할 수 없습니다. 백엔드를 실행한 뒤 다시 시도하세요.';
+    return 'AI 백엔드 서버에 연결할 수 없습니다. 서버 실행 상태와 연결 주소를 확인한 뒤 다시 시도하세요.';
   }
   return msg || '유의점을 만들지 못했습니다.';
 }

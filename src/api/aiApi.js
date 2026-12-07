@@ -1,6 +1,7 @@
 // FastAPI backend — diagnosis + tips (fine-tuned diagnose schema)
+import { getBackendBaseUrl } from './apiClient';
 
-const BACKEND_BASE_URL = 'http://localhost:8000';
+const BACKEND_BASE_URL = getBackendBaseUrl();
 
 export async function getAiDiagnosis(params) {
   try {

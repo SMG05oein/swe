@@ -1,4 +1,6 @@
-const BACKEND = 'http://localhost:8000';
+import { getBackendBaseUrl } from './apiClient';
+
+const BACKEND = getBackendBaseUrl();
 
 function headers(token) {
   const h = { 'Content-Type': 'application/json' };
