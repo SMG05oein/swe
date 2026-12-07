@@ -102,6 +102,21 @@ docker exec -it cheonan_safety_ollama ollama list
 
 `cheonan-safety`(또는 fallback 모델)가 보이면 정상입니다. 유의점 생성에는 보통 30~60초 정도 걸릴 수 있습니다.
 
+### 4. AI 서버리스 GPU 호스팅 (Modal)
+
+GPU가 없는 서버(예: OCI ARM64)에서 백엔드만 운영할 때 `Back/AI/modal_ollama.py`를 통해 Modal T4 GPU에 Ollama를 서버리스로 배포할 수 있습니다.
+
+```bash
+pip install modal
+python -m modal setup
+python -m modal volume create cheonan-safety-models
+python -m modal volume put cheonan-safety-models Back/AI/Modelfile ai_files/Modelfile
+python -m modal volume put cheonan-safety-models Back/AI/Qwen2.5-7B-Instruct.Q4_K_M.gguf ai_files/Qwen2.5-7B-Instruct.Q4_K_M.gguf
+python -m modal deploy Back/AI/modal_ollama.py
+```
+
+배포 후 발급된 HTTPS 주소를 백엔드 환경 변수 `OLLAMA_HOST`에 지정하면 별도 코드 수정 없이 `cheonan-safety` 모델이 호출됩니다. Vercel에서 프론트엔드를 배포할 때는 환경 변수 `VITE_BACKEND_URL`에 HTTPS 백엔드 주소를 지정해야 AI 유의점 및 관리자 API가 연동됩니다.
+
 로컬에서만 백엔드를 띄울 경우:
 
 ## 화면 경로

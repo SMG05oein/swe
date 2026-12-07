@@ -302,9 +302,9 @@ async def diagnose_spot(req: DiagnosisRequest):
         "options": {"temperature": 0.2, "top_p": 0.85, "num_predict": 450},
     }
 
-    # 올라마 비동기 호출 시도 (로컬 GPU/CPU 추론 시간 고려 90초 대기)
+    # 올라마 비동기 호출 시도 (콜드 스타트 및 추론 시간 고려 180초 대기)
     try:
-        async with httpx.AsyncClient(timeout=90.0) as client:
+        async with httpx.AsyncClient(timeout=180.0) as client:
             resp = await client.post(f"{OLLAMA_HOST}/api/chat", json=payload)
             if resp.status_code == 200:
                 data = resp.json()
@@ -590,7 +590,7 @@ async def _generate_tips_impl(
     last_error = "unknown"
     for _ in range(2):
         try:
-            async with httpx.AsyncClient(timeout=120.0) as client:
+            async with httpx.AsyncClient(timeout=180.0) as client:
                 resp = await client.post(f"{llm_host}/api/chat", json=payload)
                 if resp.status_code != 200:
                     last_error = f"ollama HTTP {resp.status_code}"

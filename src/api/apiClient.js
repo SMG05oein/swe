@@ -1,5 +1,10 @@
 // API Key 관리 및 공통 응답 파서
 
+export function getBackendBaseUrl() {
+  const configured = (import.meta.env.VITE_BACKEND_URL || '').trim();
+  return (configured || 'http://localhost:8000').replace(/\/+$/, '');
+}
+
 export function getApiKeys() {
   const koroadKey =
     localStorage.getItem('VITE_KOROAD_AUTH_KEY') ||
