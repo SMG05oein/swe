@@ -57,6 +57,29 @@
   --fs-2xl: 27px;
 }
 
+.gd-app.persona-elder .icon-btn,
+.gd-app.persona-elder .field-btn,
+.gd-app.persona-elder .map-btn {
+  width: 44px;
+  height: 44px;
+}
+
+.gd-app.persona-elder .segmented button {
+  height: 40px;
+}
+
+.gd-app.persona-elder .persona-tabs button {
+  height: 48px;
+}
+
+.gd-app.persona-elder .gd-btn {
+  min-height: 44px;
+}
+
+.gd-app.persona-elder .gd-btn-primary {
+  height: 52px;
+}
+
 .gd-app button,
 .gd-app input,
 .gd-app select {
@@ -1299,9 +1322,41 @@
   .gd-app .sheet-handle {
     display: grid;
     place-items: center;
-    height: 22px;
+    height: 36px;
     flex-shrink: 0;
     width: 100%;
+  }
+
+  .gd-app .icon-btn,
+  .gd-app .field-btn,
+  .gd-app .map-btn {
+    width: 44px;
+    height: 44px;
+  }
+
+  .gd-app .segmented button {
+    height: 36px;
+  }
+
+  .gd-app.persona-elder .topbar {
+    height: 60px;
+  }
+
+  .gd-app.persona-elder .segmented button,
+  .gd-app.persona-elder .sheet-handle {
+    height: 44px;
+  }
+
+  .gd-app .persona-tabs button {
+    height: 44px;
+  }
+
+  .gd-app.persona-elder .persona-tabs button {
+    height: 48px;
+  }
+
+  .gd-app .gd-btn {
+    min-height: 44px;
   }
 
   .gd-app .sheet-handle span {

@@ -31,6 +31,18 @@
   max-width: 860px;
 }
 
+.admin-card.admin-login-card {
+  max-width: 460px;
+  margin: 48px auto;
+}
+
+.admin-login-actions {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin-top: 8px;
+}
+
 .admin-card h1,
 .admin-card h2 {
   margin-top: 0;
