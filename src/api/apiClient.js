@@ -2,7 +2,14 @@
 
 export function getBackendBaseUrl() {
   const configured = (import.meta.env.VITE_BACKEND_URL || '').trim();
-  return (configured || 'http://localhost:8000').replace(/\/+$/, '');
+  if (configured) return configured.replace(/\/+$/, '');
+  const isLocalHost =
+    typeof window !== 'undefined' &&
+    ['localhost', '127.0.0.1'].includes(window.location.hostname);
+  if (import.meta.env.PROD && !isLocalHost) {
+    return 'https://ai.dwaeji.kr';
+  }
+  return 'http://localhost:8000';
 }
 
 export function getApiKeys() {
