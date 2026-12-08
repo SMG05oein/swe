@@ -21,7 +21,9 @@ import { fetchFacilities, getSampleFacilities } from '../api/facilitiesApi';
 import { reverseGeocode } from '../api/geocodeApi';
 import { fetchChecklistConfig, fetchCachedPublicData } from '../api/adminApi';
 import { DEFAULT_CHECKLIST_CONFIG } from '../domain/checklist';
+import { estimateWalkDuration } from '../api/routeApi';
 import { gradeRoute } from '../domain/routeGrade';
+import { findHazardsNearRoute } from '../domain/hazards';
 import { segmentRouteByHazards } from '../domain/routeSegments';
 import { getSampleAccidents } from '../data/sampleAccidents';
 import NavigationManager from '../services/NavigationManager';
@@ -34,10 +36,6 @@ export default function Main() {
   const [currentRegion, setCurrentRegion] = useState('shinbu');
   const [selectedYear, setSelectedYear] = useState('2023');
   const [vulnerableType, setVulnerableTypeState] = useState(readSavedPersona);
-  const setVulnerableType = useCallback((persona) => {
-    setVulnerableTypeState(persona);
-    savePersona(persona);
-  }, []);
   const [showDetail, setShowDetail] = useState(false);
   const [sheet, setSheet] = useState('half');
   const [bannerDismissed, setBannerDismissed] = useState(false);
@@ -48,10 +46,14 @@ export default function Main() {
 
   const [route, setRoute] = useState(null);
   const [altRoute, setAltRoute] = useState(null);
-  const [hazards, setHazards] = useState([]);
-  const [altHazards, setAltHazards] = useState([]);
   const [activeRouteKey, setActiveRouteKey] = useState('primary');
   const [selectedHazard, setSelectedHazard] = useState(null);
+  const setVulnerableType = useCallback((persona) => {
+    setVulnerableTypeState(persona);
+    savePersona(persona);
+    setSelectedHazard(null);
+    setShowDetail(false);
+  }, []);
   const [routeLoading, setRouteLoading] = useState(false);
   const [altLoading, setAltLoading] = useState(false);
 
@@ -224,25 +226,22 @@ export default function Main() {
     if (!origin || !destination) return;
     setRouteLoading(true);
     setAltRoute(null);
-    setAltHazards([]);
     setActiveRouteKey('primary');
     setPickMode(null);
     setErrorBanner('');
     resetSelection();
     try {
-      const { route: result, hazards: found } = await navigationManager.runPrimaryRoute({
+      const { route: result } = await navigationManager.runPrimaryRoute({
         origin,
         destination,
         ...routeContext,
       });
       setRoute(result);
-      setHazards(found);
       setSheet('half');
     } catch (e) {
       setErrorBanner(e.message || '경로를 찾지 못했습니다.');
       setBannerDismissed(false);
       setRoute(null);
-      setHazards([]);
     } finally {
       setRouteLoading(false);
     }
@@ -261,12 +260,11 @@ export default function Main() {
       });
       if (outcome.skipped) {
         setErrorBanner(outcome.reason);
+        setBannerDismissed(false);
         setAltRoute(null);
-        setAltHazards([]);
         return;
       }
       setAltRoute(outcome.route);
-      setAltHazards(outcome.hazards);
       setActiveRouteKey('alt');
       resetSelection();
     } catch (e) {
@@ -276,6 +274,27 @@ export default function Main() {
       setAltLoading(false);
     }
   };
+
+  const hazards = route?.path
+    ? findHazardsNearRoute({
+        path: route.path,
+        accidents,
+        protectionZones: allProtectionZones,
+        facilities,
+        config: checklistConfig,
+        vulnerableType,
+      })
+    : [];
+  const altHazards = altRoute?.path
+    ? findHazardsNearRoute({
+        path: altRoute.path,
+        accidents,
+        protectionZones: allProtectionZones,
+        facilities,
+        config: checklistConfig,
+        vulnerableType,
+      })
+    : [];
 
   const isAlt = activeRouteKey === 'alt' && Boolean(altRoute);
   const displayHazards = isAlt ? altHazards : hazards;
@@ -290,21 +309,21 @@ export default function Main() {
     () =>
       route && {
         distance: route.distance,
-        duration: route.duration,
+        duration: estimateWalkDuration(route.distance, vulnerableType),
         hazardCount: hazards.length,
         grade: gradeRoute(hazards.length, checklistConfig),
       },
-    [route, hazards.length, checklistConfig]
+    [route, hazards.length, checklistConfig, vulnerableType]
   );
   const altSummary = useMemo(
     () =>
       altRoute && {
         distance: altRoute.distance,
-        duration: altRoute.duration,
+        duration: estimateWalkDuration(altRoute.distance, vulnerableType),
         hazardCount: altHazards.length,
         grade: gradeRoute(altHazards.length, checklistConfig),
       },
-    [altRoute, altHazards.length, checklistConfig]
+    [altRoute, altHazards.length, checklistConfig, vulnerableType]
   );
 
   const handleSelectComparedRoute = (key) => {

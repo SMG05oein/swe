@@ -98,7 +98,7 @@ export default function Admin() {
   if (!authed) {
     return (
       <div className="admin-page">
-        <div className="admin-card">
+        <div className="admin-card admin-login-card">
           <h1>관리자 로그인</h1>
           <p>서버 환경변수 ADMIN_TOKEN과 동일한 토큰을 입력하세요.</p>
           <input
@@ -107,10 +107,12 @@ export default function Admin() {
             onChange={(e) => setToken(e.target.value)}
             placeholder="ADMIN_TOKEN"
           />
-          <button type="button" onClick={handleLogin}>
-            입장
-          </button>
-          <Link to="/">보호자 화면으로</Link>
+          <div className="admin-login-actions">
+            <button type="button" onClick={handleLogin}>
+              입장
+            </button>
+            <Link to="/">보호자 화면으로</Link>
+          </div>
         </div>
       </div>
     );

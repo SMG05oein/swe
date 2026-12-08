@@ -9,18 +9,30 @@ const PERSONAS = [
 
 function shortPlaceName(place) {
   if (!place?.name) return '';
-  return place.name.split(',')[0].trim();
+  const parts = place.name.split(',').map((s) => s.trim()).filter(Boolean);
+  if (parts.length === 0) return '';
+  if (/^\d+(-\d+)?$/.test(parts[0]) && parts[1]) {
+    return `${parts[1]} ${parts[0]}`;
+  }
+  return parts[0];
 }
 
 function PlaceField({ kind, place, draft, onDraft, onSelect, picking, onTogglePick }) {
   const [hits, setHits] = useState(null);
   const [searching, setSearching] = useState(false);
+  const [tooShort, setTooShort] = useState(false);
   const label = kind === 'origin' ? '출발지' : '도착지';
   const value = draft ?? shortPlaceName(place);
 
   const runSearch = async () => {
     const q = (draft ?? '').trim();
+    if (q.length > 0 && q.length < 2) {
+      setTooShort(true);
+      setHits(null);
+      return;
+    }
     if (q.length < 2) return;
+    setTooShort(false);
     setSearching(true);
     try {
       setHits(await searchPlaces(q));
@@ -41,10 +53,14 @@ function PlaceField({ kind, place, draft, onDraft, onSelect, picking, onTogglePi
         onChange={(e) => {
           onDraft(e.target.value);
           setHits(null);
+          setTooShort(false);
         }}
         onKeyDown={(e) => {
           if (e.key === 'Enter') runSearch();
-          if (e.key === 'Escape') setHits(null);
+          if (e.key === 'Escape') {
+            setHits(null);
+            setTooShort(false);
+          }
         }}
       />
       {draft ? (
@@ -64,8 +80,9 @@ function PlaceField({ kind, place, draft, onDraft, onSelect, picking, onTogglePi
         </button>
       )}
 
-      {(searching || hits) && (
+      {(searching || hits || tooShort) && (
         <ul className="popover place-hits" role="listbox">
+          {tooShort && <li className="place-hits-empty">두 글자 이상 입력해 주세요.</li>}
           {searching && <li className="place-hits-empty">검색 중…</li>}
           {!searching && hits?.length === 0 && (
             <li className="place-hits-empty">천안 안에서 찾지 못했습니다. 다른 이름으로 검색하거나 지도를 눌러 주세요.</li>

@@ -39,6 +39,9 @@ function roadShapeOf(name = '') {
 
 function friendlyTipsError(err) {
   const msg = err?.message || '';
+  if (msg.includes('default_text')) {
+    return '현재 AI 분석 모델이 준비되지 않아 맞춤 유의점을 생성할 수 없습니다. 잠시 후 다시 시도해 주세요.';
+  }
   if (msg.includes('Failed to fetch') || msg.includes('NetworkError')) {
     return 'AI 백엔드 서버에 연결할 수 없습니다. 서버 실행 상태와 연결 주소를 확인한 뒤 다시 시도하세요.';
   }
@@ -132,6 +135,7 @@ export default function HazardDetail({
   const serious = parseInt(spot.se_dnv_cnt, 10) || 0;
   const minor = (parseInt(spot.sl_dnv_cnt, 10) || 0) + (parseInt(spot.wnd_dnv_cnt, 10) || 0);
   const passed = checklist.grade === 'pass';
+  const unknownCount = checklist.items.filter((i) => i.status === 'unknown').length;
   const sortedItems = [...checklist.items].sort((a, b) => {
     const order = { missing: 0, ok: 1, unknown: 2 };
     return order[a.status] - order[b.status];
@@ -202,7 +206,10 @@ export default function HazardDetail({
               </li>
             ))}
           </ul>
-          <p className="fine-print">점수는 반경 {radius}m 안의 시설 데이터로만 계산하며, AI가 바꾸지 않습니다. 정보가 없는 항목은 감점하지 않습니다.</p>
+          <p className="fine-print">
+            점수는 반경 {radius}m 안의 시설 데이터로만 계산하며, AI가 바꾸지 않습니다. 정보가 없는 항목은 감점하지 않습니다.
+            {unknownCount > 0 && ` (전체 ${checklist.items.length}개 항목 중 ${unknownCount}개는 공공데이터가 없어 제외하고 계산했습니다.)`}
+          </p>
         </div>
 
         {zones.length > 0 && (
