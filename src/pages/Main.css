@@ -47,37 +47,22 @@
   overflow-wrap: break-word;
 }
 
-/* 어르신 모드: 글자와 터치 영역을 한 단계 키움 */
+/* 어르신 모드
+   - 글자: 본문 15→18px(약 1.2배), 가장 작은 글자도 15px 이상
+     (고령자 대상 권장 본문 16px 이상, iOS 큰 글씨 xLarge 단계 수준)
+   - 터치 영역: 누르는 버튼은 최소 48px (고령자 권장 44~48px 이상)
+   - 줄 간격 1.6, 회색 글자는 진하게 해 대비 4.5:1 이상
+   버튼·칸 크기는 파일 맨 아래 "어르신 모드: 컨트롤 크기"에 모아 둠 */
 .gd-app.persona-elder {
-  --fs-xs: 13px;
-  --fs-sm: 15px;
-  --fs-md: 17px;
-  --fs-lg: 19px;
-  --fs-xl: 22px;
-  --fs-2xl: 27px;
-}
-
-.gd-app.persona-elder .icon-btn,
-.gd-app.persona-elder .field-btn,
-.gd-app.persona-elder .map-btn {
-  width: 44px;
-  height: 44px;
-}
-
-.gd-app.persona-elder .segmented button {
-  height: 40px;
-}
-
-.gd-app.persona-elder .persona-tabs button {
-  height: 48px;
-}
-
-.gd-app.persona-elder .gd-btn {
-  min-height: 44px;
-}
-
-.gd-app.persona-elder .gd-btn-primary {
-  height: 52px;
+  --fs-xs: 15px;
+  --fs-sm: 16px;
+  --fs-md: 18px;
+  --fs-lg: 20px;
+  --fs-xl: 24px;
+  --fs-2xl: 29px;
+  --gd-text-2: #333d4b;
+  --gd-text-3: #5f6b7a;
+  line-height: 1.6;
 }
 
 .gd-app button,
@@ -1338,21 +1323,8 @@
     height: 36px;
   }
 
-  .gd-app.persona-elder .topbar {
-    height: 60px;
-  }
-
-  .gd-app.persona-elder .segmented button,
-  .gd-app.persona-elder .sheet-handle {
-    height: 44px;
-  }
-
   .gd-app .persona-tabs button {
     height: 44px;
-  }
-
-  .gd-app.persona-elder .persona-tabs button {
-    height: 48px;
   }
 
   .gd-app .gd-btn {
@@ -1424,4 +1396,144 @@
   background: var(--gd-surface);
   color: var(--gd-text);
   border: 1px solid var(--gd-border-strong);
+}
+
+/* ---------- 어르신 모드: 컨트롤 크기 (터치 영역 48px 이상) ---------- */
+
+.gd-app.persona-elder .topbar {
+  height: 64px;
+}
+
+.gd-app.persona-elder .topbar-title {
+  font-size: 20px;
+}
+
+.gd-app.persona-elder .segmented button {
+  height: 48px;
+  padding: 0 16px;
+  font-size: 17px;
+}
+
+.gd-app.persona-elder .icon-btn,
+.gd-app.persona-elder .field-btn,
+.gd-app.persona-elder .map-btn {
+  width: 48px;
+  height: 48px;
+}
+
+.gd-app.persona-elder .gd-btn {
+  height: 48px;
+  padding: 0 16px;
+}
+
+.gd-app.persona-elder .gd-btn-primary {
+  height: 56px;
+  font-size: var(--fs-lg);
+}
+
+.gd-app.persona-elder .menu-item {
+  padding: 14px 12px;
+  font-size: 17px;
+}
+
+.gd-app.persona-elder .menu-label,
+.gd-app.persona-elder .menu-status {
+  font-size: 15px;
+}
+
+.gd-app.persona-elder .menu-field select {
+  height: 48px;
+  font-size: 17px;
+}
+
+.gd-app.persona-elder .persona-tabs button {
+  height: 52px;
+  font-size: var(--fs-md);
+}
+
+.gd-app.persona-elder .place-field {
+  height: 58px;
+}
+
+.gd-app.persona-elder .place-hits button {
+  padding: 12px 10px;
+}
+
+.gd-app.persona-elder .route-card {
+  padding: 16px 18px;
+}
+
+.gd-app.persona-elder .route-card.active {
+  padding: 15px 17px;
+}
+
+.gd-app.persona-elder .route-card.ghost {
+  min-height: 56px;
+}
+
+.gd-app.persona-elder .route-legend .swatch {
+  width: 22px;
+  height: 6px;
+}
+
+.gd-app.persona-elder .hazard-row {
+  min-height: 60px;
+  padding: 14px 4px;
+}
+
+/* 긴 지점 이름도 말줄임 없이 끝까지 보이게 */
+.gd-app.persona-elder .hazard-name {
+  white-space: normal;
+}
+
+.gd-app.persona-elder .hazard-num,
+.gd-app.persona-elder .check-icon,
+.gd-app.persona-elder .empty-steps li::before {
+  width: 28px;
+  height: 28px;
+  font-size: 15px;
+}
+
+.gd-app.persona-elder .detail-header {
+  height: 60px;
+}
+
+.gd-app.persona-elder .gd-tag,
+.gd-app.persona-elder .grade-badge {
+  height: 26px;
+}
+
+.gd-app.persona-elder .map-pick-hint,
+.gd-app.persona-elder .legend-row {
+  font-size: 16px;
+}
+
+.gd-app.persona-elder .layer-popover {
+  width: 280px;
+}
+
+.gd-app.persona-elder .layer-row {
+  min-height: 48px;
+  font-size: 17px;
+}
+
+.gd-app.persona-elder .popover-title,
+.gd-app.persona-elder .layer-count {
+  font-size: 15px;
+}
+
+.gd-app.persona-elder .kmap-popup,
+.gd-app.persona-elder .kmap-tooltip,
+.gd-app.persona-elder .leaflet-popup-content-wrapper {
+  font-size: 16px;
+}
+
+@media (max-width: 768px) {
+  .gd-app.persona-elder .sheet-handle {
+    height: 44px;
+  }
+
+  .gd-app.persona-elder .gd-panel.sheet-peek {
+    height: 172px;
+  }
 }
