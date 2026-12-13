@@ -294,60 +294,26 @@ export function fetchTrafficLights() {
   };
 }
 
-// 무인교통단속카메라 표준데이터 (제한속도 lmttVe 포함)
+// 무인교통단속카메라 (두정동·신부동). scripts/fetchSafetyData.mjs가 만든 public/data/camera.json을 읽음
+// -> 키 없이도 동작하고, 배포 사이트에서도 동작함
 export async function fetchEnforcementCameras() {
-  const { dataGoKrKey } = getApiKeys();
-  if (!dataGoKrKey) return [];
-
   try {
-    const url =
-      `/api/datagokr/openapi/tn_pubr_public_unman_trfc_cctv_api?serviceKey=${formatAuthKey(dataGoKrKey)}` +
-      `&pageNo=1&numOfRows=500&type=json&insttCode=${CHEONAN_ORG_CD}`;
-    const res = await fetchWithTimeout(url);
+    const res = await fetch('/data/camera.json');
     if (!res.ok) return [];
-    const json = await res.json();
-    const raw = json?.body?.items?.item ?? json?.response?.body?.items ?? [];
-    const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
-
-    return list
-      .map((item) => ({
-        lat: parseFloat(item.latitude),
-        lng: parseFloat(item.longitude),
-        speedLimit: item.lmttVe && item.lmttVe !== '0' ? Number(item.lmttVe) : null,
-        regulationType: item.regltnSe || '',
-        zoneType: item.prtcareaType || '',
-        location: item.instlLc || item.rdnmadr || '',
-      }))
-      .filter((p) => !isNaN(p.lat) && !isNaN(p.lng));
+    const list = await res.json();
+    return Array.isArray(list) ? list : [];
   } catch {
     return [];
   }
 }
 
-// 주차장정보 표준데이터 (노상주차장만 필터링)
+// 노상주차장 (두정동·신부동). scripts/fetchSafetyData.mjs가 만든 public/data/parking.json을 읽음
 export async function fetchStreetParking() {
-  const { dataGoKrKey } = getApiKeys();
-  if (!dataGoKrKey) return [];
-
   try {
-    const url =
-      `/api/datagokr/openapi/tn_pubr_prkplce_info_api?serviceKey=${formatAuthKey(dataGoKrKey)}` +
-      `&pageNo=1&numOfRows=500&type=json&insttCode=${CHEONAN_ORG_CD}`;
-    const res = await fetchWithTimeout(url);
+    const res = await fetch('/data/parking.json');
     if (!res.ok) return [];
-    const json = await res.json();
-    const raw = json?.body?.items?.item ?? json?.response?.body?.items ?? [];
-    const list = Array.isArray(raw) ? raw : raw ? [raw] : [];
-
-    return list
-      .filter((item) => item.prkplceSe === '노상')
-      .map((item) => ({
-        name: item.prkplceNm || '',
-        lat: parseFloat(item.latitude),
-        lng: parseFloat(item.longitude),
-        spaces: parseInt(item.prkcmprt, 10) || 0,
-      }))
-      .filter((p) => !isNaN(p.lat) && !isNaN(p.lng));
+    const list = await res.json();
+    return Array.isArray(list) ? list : [];
   } catch {
     return [];
   }
@@ -373,7 +339,12 @@ export async function fetchFacilities() {
   const trafficLightsResult = fetchTrafficLights();
 
   if (!dataGoKrKey) {
-    const elderRes = await fetchElderProtectionZones();
+    // 키가 없어도 JSON으로 받아둔 카메라·주차장은 사용
+    const [elderRes, cameras, parking] = await Promise.all([
+      fetchElderProtectionZones(),
+      fetchEnforcementCameras(),
+      fetchStreetParking(),
+    ]);
     return {
       success: false,
       message: '공공데이터포털 인증키가 설정되지 않았습니다.',
@@ -382,7 +353,10 @@ export async function fetchFacilities() {
       protectionZones: [],
       elderProtectionZones: elderRes.items || [],
       trafficLights: trafficLightsResult.items || [],
-      streetParking: [],
+      schoolZoneCamera: cameras.length
+        ? cameras
+        : CHEONAN_ENRICHED_FACILITIES.schoolZoneCamera,
+      streetParking: parking,
     };
   }
 

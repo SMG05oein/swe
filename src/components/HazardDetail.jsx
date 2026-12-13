@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import Icon from './Icon';
 import { hazardKindLabel } from './hazardFormat';
+import { isDevMode } from './devMode';
 import {
   countWithin,
   findProtectionZonesWithin,
@@ -64,6 +65,7 @@ export default function HazardDetail({
   const [tipsLoading, setTipsLoading] = useState(false);
   const [tipsError, setTipsError] = useState('');
   const [tipsRetry, setTipsRetry] = useState(0);
+  const [devMode] = useState(isDevMode);
 
   const lat = parseFloat(spot.la_crd);
   const lng = parseFloat(spot.lo_crd);
@@ -233,7 +235,9 @@ export default function HazardDetail({
               <Icon name="sparkle" size={16} /> AI 유의점
             </h3>
             {tips?.source === 'ollama_ai' && (
-              <span className="gd-tag">cheonan-safety{tips.risk_level ? ` · ${tips.risk_level}` : ''}</span>
+              <span className="gd-tag">
+                {devMode ? `cheonan-safety${tips.risk_level ? ` · ${tips.risk_level}` : ''}` : 'AI가 작성'}
+              </span>
             )}
           </div>
           {tipsLoading && (
