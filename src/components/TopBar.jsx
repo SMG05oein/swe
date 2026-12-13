@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 import Icon from './Icon';
 import { YEAR_OPTIONS } from '../api/trafficApi';
 import { REGION_PRESETS } from '../data/regions';
+import { isDevMode } from './devMode';
 
 export default function TopBar({
   currentRegion,
@@ -16,6 +17,7 @@ export default function TopBar({
   onOpenIntro,
 }) {
   const [menuOpen, setMenuOpen] = useState(false);
+  const [devMode] = useState(isDevMode);
   const menuRef = useRef(null);
 
   useEffect(() => {
@@ -59,12 +61,14 @@ export default function TopBar({
       </div>
 
       <div className="topbar-right" ref={menuRef}>
-        <span className={`data-status ${statusClass}`} title={statusMsg}>
-          <span className="data-status-dot" />
-          <span className="data-status-text">
-            {isLoading ? '불러오는 중' : isSample ? '샘플 데이터' : `${yearLabel.split(' ')[0]} 데이터`}
+        {devMode && (
+          <span className={`data-status ${statusClass}`} title={statusMsg}>
+            <span className="data-status-dot" />
+            <span className="data-status-text">
+              {isLoading ? '불러오는 중' : isSample ? '샘플 데이터' : `${yearLabel.split(' ')[0]} 데이터`}
+            </span>
           </span>
-        </span>
+        )}
 
         <button
           type="button"
@@ -78,21 +82,25 @@ export default function TopBar({
 
         {menuOpen && (
           <div className="popover topbar-menu" role="menu">
-            <label className="menu-field">
-              <span className="menu-label">사고 통계 기준 연도</span>
-              <select
-                value={currentYear}
-                onChange={(e) => onSelectYear(e.target.value)}
-              >
-                {YEAR_OPTIONS.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <p className="menu-status">{statusMsg}</p>
-            <div className="menu-divider" />
+            {devMode && (
+              <>
+                <label className="menu-field">
+                  <span className="menu-label">사고 통계 기준 연도</span>
+                  <select
+                    value={currentYear}
+                    onChange={(e) => onSelectYear(e.target.value)}
+                  >
+                    {YEAR_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>
+                        {opt.label}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <p className="menu-status">{statusMsg}</p>
+                <div className="menu-divider" />
+              </>
+            )}
             <button
               type="button"
               className="menu-item"
@@ -103,19 +111,23 @@ export default function TopBar({
             >
               앱 소개 다시 보기
             </button>
-            <button
-              type="button"
-              className="menu-item"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenKeys();
-              }}
-            >
-              API 키 설정
-            </button>
-            <Link className="menu-item" to="/admin">
-              관리자 페이지
-            </Link>
+            {devMode && (
+              <>
+                <button
+                  type="button"
+                  className="menu-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onOpenKeys();
+                  }}
+                >
+                  API 키 설정
+                </button>
+                <Link className="menu-item" to="/admin">
+                  관리자 페이지
+                </Link>
+              </>
+            )}
           </div>
         )}
       </div>
