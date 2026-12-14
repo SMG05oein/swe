@@ -1,5 +1,6 @@
 // FastAPI backend — diagnosis + tips (fine-tuned diagnose schema)
 import { getBackendBaseUrl } from './apiClient';
+import { guardTips } from '../domain/tipsGuard';
 
 const BACKEND_BASE_URL = getBackendBaseUrl();
 
@@ -60,7 +61,7 @@ export async function getSafetyTips(payload) {
   if (data?.source === 'default_text') {
     throw new Error('default_text는 사용하지 않습니다.');
   }
-  return data;
+  return guardTips(data, payload);
 }
 
 export async function checkAiHealth() {
