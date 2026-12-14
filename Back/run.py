@@ -597,6 +597,23 @@ def build_tips_prompt(req: TipsRequest) -> str:
     )
 
 
+def build_output_rules(req: TipsRequest) -> str:
+    """Request-specific output instructions appended to the serving prompt."""
+    deaths, _, _, _ = _accident_counts(req)
+    rules = [f'comprehensive_diagnosis에는 다음 문장만 그대로 쓰세요: "{build_fact_diagnosis(req)}"']
+    if not deaths:
+        rules.append('사망자가 없으므로 어떤 문장에도 "사망"을 쓰지 마세요.')
+    if not req.ped_light_count:
+        rules.append("보행신호등이 확인되지 않으므로 신호를 언급하지 마세요.")
+    if not req.countdown_count:
+        rules.append('잔여시간표시기가 확인되지 않으므로 "잔여 시간"을 언급하지 마세요.')
+    who = "어르신" if req.category == "elder" else "어린이"
+    other = "어린이" if req.category == "elder" else "어르신"
+    rules.append(f'보행 대상은 {who}입니다. "{other}"용 수칙은 쓰지 마세요.')
+    rules.append("pedestrian_rules는 이 지점의 도로형태와 시설에 맞는 서로 다른 2문장을 '~하세요'로 끝내세요.")
+    return "\n\n[출력 규칙]\n" + "\n".join(f"{i}. {rule}" for i, rule in enumerate(rules, 1))
+
+
 async def _generate_tips_impl(
     req: TipsRequest,
     llm_host: str,
@@ -610,7 +627,7 @@ async def _generate_tips_impl(
     if cached and getattr(cached, "source", None) == "ollama_ai":
         return cached
 
-    prompt = build_tips_prompt(req)
+    prompt = build_tips_prompt(req) + build_output_rules(req)
 
     payload = {
         "model": OLLAMA_MODEL,
