@@ -2,22 +2,24 @@
 # -*- coding: utf-8 -*-
 """
 천안시 교통약자 안전 인텔리전스 - 파인튜닝 학습 데이터셋 자동 생성기
-공공데이터포털 실측 사고 통계(data_raw/사고분석-지역별.xlsx)와
-천안시 신부동·두정동 5대 안전시설물 공간 매핑 데이터(src/data/cheonan_traffic_lights.json)를
-결합하여 프롬프트-완성형 정형 JSONL 학습 데이터셋을 구축합니다.
+실측 사고 원표(data_raw/사고분석-지역별.xlsx)와 시설 조합 시나리오로
+서비스(Back/run.py)가 실제로 보내는 프롬프트 형식의 JSONL 학습 데이터셋을 만듭니다.
 """
 
 import json
 import os
 import random
+import sys
 import openpyxl
+
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
+from run import FINE_TUNE_SYSTEM, TipsRequest, build_tips_prompt, is_rule_consistent, rate_risk  # noqa: E402
 
 # 재현 가능한 데이터셋 생성을 위한 난수 시드 고정
 random.seed(42)
 
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 RAW_XLSX_PATH = os.path.join(BASE_DIR, "data_raw", "사고분석-지역별.xlsx")
-TRAFFIC_LIGHTS_PATH = os.path.join(BASE_DIR, "src", "data", "cheonan_traffic_lights.json")
 OUTPUT_DIR = os.path.join(BASE_DIR, "Back", "AI")
 DATASET_PATH = os.path.join(OUTPUT_DIR, "dataset.jsonl")
 TRAIN_PATH = os.path.join(OUTPUT_DIR, "train.jsonl")
@@ -137,14 +139,6 @@ CHEONAN_SPOTS = [
     },
 ]
 
-# 시스템 기본 지침 프롬프트
-SYSTEM_PROMPT = (
-    "당신은 도로교통공단 및 천안시 교통안전 전문 진단 AI 어드바이저입니다. "
-    "교통사고 다발 지점의 실측 사상자 규모와 반경 300m 내 안전시설 결측 데이터를 종합 분석하여 "
-    "위험도 등급, 구조적 원인 진단, 운전자 및 보행약자 맞춤 행동 수칙, 천안시 맞춤 인프라 개선안을 엄격한 JSON 규격으로 반환하십시오."
-)
-
-
 def load_raw_accident_records():
     """천안시 원본 사고 분석 엑셀 파일 로드"""
     if not os.path.exists(RAW_XLSX_PATH):
@@ -182,171 +176,207 @@ def load_raw_accident_records():
     return records
 
 
-def load_traffic_lights():
-    """천안시 신호등 표준데이터 로드"""
-    if not os.path.exists(TRAFFIC_LIGHTS_PATH):
-        return []
-    with open(TRAFFIC_LIGHTS_PATH, "r", encoding="utf-8") as f:
-        data = json.load(f)
-        return data.get("items", [])
+# 서비스 점검표(src/domain/checklist.js)에 나오는 시설 이름
+EXTRA_LABELS = ["보차분리 방호울타리", "옐로카펫·노란횡단보도", "바닥형 보행신호등", "무장애 보도 턱낮춤·단차제거"]
 
 
-def generate_single_example(spot, acc_record, lights_info, variation_idx=0):
-    """실측 기반 프롬프트-완성형 훈련 데이터 1건 생성"""
-    deaths = acc_record["deaths"] if acc_record else (1 if spot["base_risk"] == "critical" and variation_idx % 3 == 0 else 0)
-    serious = acc_record["serious"] if acc_record else random.randint(1, 4)
-    minor = acc_record["minor"] if acc_record else random.randint(1, 5)
-    injured = acc_record["injured"] if acc_record else random.randint(0, 2)
-    casualties = deaths + serious + minor + injured
-    if casualties == 0:
-        casualties = 2
-        minor = 2
+def pick(*options):
+    return random.choice(options)
 
-    severe_count = deaths + serious
-    severe_rate = round((severe_count / casualties) * 100) if casualties > 0 else 0
 
-    # 위험 등급 판정
-    if deaths > 0 or casualties >= 5 or severe_rate >= 50:
-        risk_level = "심각 위험"
-    elif casualties >= 2 or severe_rate >= 25:
-        risk_level = "경고 등급"
-    else:
-        risk_level = "주의"
+def build_request(spot, records, idx):
+    """한 지점의 입력 1건. 시설·사고 값이 고르게 섞이도록 idx로 조합을 돌린다."""
+    category = "elder" if idx % 2 else "child"
+    has_ped = idx % 3 != 0
+    has_countdown = has_ped and idx % 5 > 1
+    cctv = pick(0, 0, 1, 2, 3)
+    bump = pick(0, 0, 1, 2, 4)
+    ped = random.randint(1, 4) if has_ped else 0
+    countdown = random.randint(1, 2) if has_countdown else 0
 
-    # 시설물 결측 시나리오 시뮬레이션
-    has_ped_light = random.choice([True, False]) if variation_idx % 2 == 1 else True
-    has_countdown = random.choice([True, False]) if has_ped_light else False
-    has_cctv = random.choice([True, False])
-    has_bump = random.choice([True, False])
-    has_zone = "어린이보호구역" in spot["zone_type"] or random.choice([True, False])
+    deaths = serious = minor = occ = 0
+    if idx % 7 != 0:  # 7건 중 1건은 사고 통계가 없는 지점
+        occ = random.randint(1, 6)
+        sample = [random.choice(records) for _ in range(occ)] if records else []
+        serious = sum(r["serious"] for r in sample) if sample else random.randint(0, 4)
+        minor = sum(r["minor"] + r["injured"] for r in sample) if sample else random.randint(1, 5)
+        deaths = 1 if idx % 11 == 1 else 0
+        if deaths + serious + minor == 0:
+            minor = occ
 
-    cctv_count = random.randint(1, 3) if has_cctv else 0
-    bump_count = random.randint(1, 4) if has_bump else 0
-    ped_count = random.randint(1, 2) if has_ped_light else 0
-    count_count = random.randint(1, 2) if has_countdown else 0
+    missing = [name for name, count in (
+        ("CCTV", cctv), ("과속방지턱", bump), ("보행신호등", ped), ("잔여시간표시기", countdown)
+    ) if count == 0]
+    if idx % 4 == 0:
+        missing.append(pick(*EXTRA_LABELS))
+    score = max(0, 100 - 20 * len(missing))
 
-    # 5대 시설 결측 점수 산출 (0~100점)
-    checks = [has_ped_light, has_countdown, has_cctv, has_bump, has_zone]
-    deficit_score = sum(1 for c in checks if c) * 20
-    if deficit_score < 40:
-        deficit_level = "안전시설 심각 결측"
-    elif deficit_score < 80:
-        deficit_level = "핵심 안전시설 취약"
-    else:
-        deficit_level = "안전 인프라 양호"
-
-    target = spot["primary_target"]
-    if target == "elder":
-        category_name = "보행 노인 교통사고 다발지역"
-    elif target == "child":
-        category_name = "어린이보호구역 내 교통사고 다발지역"
-    elif target == "violation":
-        category_name = "법규위반(신호위반·안전운전불이행) 다발지역"
-    else:
-        category_name = "보행자 교통사고 다발지역"
-
-    violation = acc_record["violation"] if acc_record else random.choice(["안전운전불이행", "신호위반", "보행자보호의무위반"])
-    road_shape = spot["road_type"]
-    acc_type = acc_record["acc_type"] if acc_record else "차대사람 - 횡단중"
-    vehicle = acc_record["vehicle"] if acc_record else random.choice(["승용차", "배달이륜차", "화물차", "승합차"])
-    day_night = acc_record["day_night"] if acc_record else random.choice(["주간", "야간"])
-    weather = acc_record["weather"] if acc_record else "맑음"
-
-    # 사용자 프롬프트 구성
-    prompt_content = (
-        f"지점명: {spot['spot_nm']}\n"
-        f"권역: {spot['district']}\n"
-        f"사고유형: {category_name}\n"
-        f"사고통계: 총 사고 {random.randint(2, 6)}건, 사상자 {casualties}명 "
-        f"(사망 {deaths}명, 중상 {serious}명, 경상 {minor}명, 중상 이상 치명률 {severe_rate}%)\n"
-        f"도로형태: {road_shape}\n"
-        f"주요사고원인 및 법규위반: {violation}, 사고상황 {acc_type}, 가해차종 {vehicle}, {day_night}(기상 {weather})\n"
-        f"보호구역 연계: {spot['zone_type']}\n"
-        f"주변 5대 시설물 실측 현황 (반경 300m): 단속CCTV {cctv_count}대({'운용' if has_cctv else '부재'}), "
-        f"감속 과속방지턱 {bump_count}개({'설치' if has_bump else '부재'}), "
-        f"보행신호등 {ped_count}개({'구비' if has_ped_light else '결측'}), "
-        f"잔여시간표시기 {count_count}개({'구비' if has_countdown else '미설치'}), "
-        f"결측 점수 {deficit_score}점 ({deficit_level})"
+    return TipsRequest(
+        spot_nm=spot["spot_nm"],
+        category=category,
+        district=spot["district"],
+        checklist_score=score,
+        missing_labels=missing,
+        accident=occ > 0,
+        deaths=deaths,
+        serious=serious,
+        minor=minor,
+        casualties=deaths + serious + minor,
+        occrrnc_cnt=occ,
+        road_shape=spot["road_type"],
+        has_zone="어린이보호구역" in spot["zone_type"] and category == "child",
+        cctv_count=cctv,
+        bump_count=bump,
+        ped_light_count=ped,
+        countdown_count=countdown,
     )
 
-    # 심층 종합 진단 문장 생성
-    diagnosis_parts = []
-    if deaths > 0:
-        diagnosis_parts.append(f"해당 지점은 사망자가 발생한 최고 위험 구간으로, 중상 이상 치명률이 {severe_rate}%에 달합니다.")
-    elif severe_rate >= 40:
-        diagnosis_parts.append(f"사상자 중 중상 이상 비율이 {severe_rate}%로 매우 높아 사고 발생 시 치명적인 인명 피해로 직결되는 고위험 구역입니다.")
+
+def build_diagnosis(req):
+    """입력에 있는 사실만 쓰는 진단 문장."""
+    parts = []
+    if req.deaths:
+        parts.append(pick(
+            f"이 지점은 사망 {req.deaths}명이 포함된 사상자 {req.casualties}명이 확인된 곳입니다.",
+            f"사망 사고가 기록된 지점으로, 전체 사상자는 {req.casualties}명입니다.",
+        ))
+    elif req.serious:
+        parts.append(pick(
+            f"중상 {req.serious}명을 포함해 사상자 {req.casualties}명이 확인된 지점입니다.",
+            f"사상자 {req.casualties}명 가운데 {req.serious}명이 중상이어서 충돌 피해가 컸던 곳입니다.",
+        ))
+    elif req.casualties:
+        parts.append(pick(
+            f"경상 위주의 사고가 {req.occrrnc_cnt}건 확인된 지점입니다.",
+            f"사고 {req.occrrnc_cnt}건, 경상 {req.minor}명이 기록된 곳입니다.",
+        ))
     else:
-        diagnosis_parts.append(f"지속적인 보행 사고가 누적되고 있는 구역으로, 잠재적 위험 요인의 선제적 통제가 요구됩니다.")
+        parts.append(pick(
+            "등록된 사고 통계는 없으며 시설 점검 결과를 기준으로 살핀 지점입니다.",
+            "사고 기록은 확인되지 않아 주변 시설 상태를 중심으로 진단합니다.",
+        ))
 
-    if not has_countdown and has_ped_light:
-        diagnosis_parts.append("보행신호등은 구비되어 있으나 잔여시간표시기가 결측되어 있어 보행속도가 느린 교통약자가 신호 마감 직전 딜레마존에 노출되기 쉽습니다.")
-    elif not has_ped_light:
-        diagnosis_parts.append("횡단보도에 보행신호등이 결측되어 있어 보행자가 주행 차량의 속도 판단에 전적으로 의존해야 하는 구조적 취약성이 존재합니다.")
+    if not req.ped_light_count:
+        parts.append(pick(
+            "보행신호등이 확인되지 않아 보행자가 차의 접근을 직접 판단해야 합니다.",
+            "반경 안에서 보행신호등을 찾지 못해 횡단 시점을 스스로 정해야 하는 구조입니다.",
+        ))
+    elif not req.countdown_count:
+        parts.append(pick(
+            "보행신호등은 있으나 잔여시간표시기가 확인되지 않아 남은 시간을 가늠하기 어렵습니다.",
+            "잔여시간표시기가 확인되지 않아 신호가 바뀌는 순간에 주의가 필요합니다.",
+        ))
+    if not req.bump_count:
+        parts.append(pick(
+            "과속방지턱이 확인되지 않아 접근 차량의 감속을 기대하기 어렵습니다.",
+            "감속 시설이 확인되지 않아 차량 속도에 대비해야 합니다.",
+        ))
+    elif not req.cctv_count:
+        parts.append(pick(
+            "CCTV가 확인되지 않아 불법 주정차와 과속을 억제하기 어렵습니다.",
+            "주변에서 CCTV를 찾지 못해 주정차 차량에 시야가 가릴 수 있습니다.",
+        ))
+    return " ".join(parts)
 
-    if not has_bump:
-        diagnosis_parts.append("과속방지턱 등 물리적 감속 시설이 부재하여 진입 차량이 제한속도를 초과하여 주행할 위험이 상존합니다.")
-    if not has_cctv:
-        diagnosis_parts.append("무인단속 및 방범CCTV가 부재하여 불법주정차로 인한 운전자·보행자 상호 시야 차단이 빈번하게 유발됩니다.")
 
-    diagnosis = " ".join(diagnosis_parts)
+def place_of(req):
+    shape = req.road_shape or ""
+    if "교차로" in shape:
+        return pick("교차로에서는", "모퉁이를 건널 때는", "갈림길 횡단보도에서는")
+    if "이면도로" in shape:
+        return pick("좁은 골목길에서는", "이면도로에서는", "보도가 끊긴 길에서는")
+    return pick("곧게 뻗은 길에서는", "길가에서 건널 때는", "횡단 지점에서는")
 
-    # 운전자 맞춤 행동 수칙
-    driver_rules = []
-    if "교차로" in road_shape:
-        driver_rules.append("교차로 우회전 또는 분기 진입 시 횡단보도 정지선 앞에서 반드시 일시정지 후 좌우 시야를 확보하십시오.")
+
+def build_ped_rules(req):
+    who_end = pick("살펴 주세요.", "확인하세요.", "살핀 뒤 건너세요.")
+    if not req.ped_light_count:
+        first = pick(
+            f"{place_of(req)} 건너기 전에 멈춰 서서 양쪽에서 오는 차를 {who_end}",
+            f"{place_of(req)} 차가 완전히 멈춘 것을 본 뒤에 건너세요.",
+            f"{place_of(req)} 멀리서 오는 차라도 지나간 다음에 건너세요.",
+        )
+    elif req.countdown_count:
+        first = pick(
+            f"{place_of(req)} 잔여 시간이 짧게 남았다면 다음 녹색 신호를 기다리세요.",
+            f"{place_of(req)} 녹색 신호라도 잔여 시간을 먼저 보고 출발하세요.",
+            f"{place_of(req)} 신호가 바뀐 직후에는 차가 멈췄는지 {who_end}",
+        )
     else:
-        driver_rules.append("단일로 직선 주행 시에도 돌출 보행자에 대비하여 페달에 발을 올리고 제한속도 이하로 서행하십시오.")
+        first = pick(
+            f"{place_of(req)} 녹색 신호가 깜빡이면 새로 건너기 시작하지 마세요.",
+            f"{place_of(req)} 신호가 바뀌는 처음부터 건너기 시작하세요.",
+            f"{place_of(req)} 녹색 신호에도 다가오는 차를 {who_end}",
+        )
 
-    if target == "elder":
-        driver_rules.append("고령 보행자는 횡단 속도가 현저히 느리므로 신호 변경 전이라도 보행자가 완전히 인도에 오를 때까지 대기하십시오.")
-    elif target == "child":
-        driver_rules.append("주정차 차량 사이나 버스 승강장 주변에서 어린이가 급작스럽게 튀어나올 것에 대비해 시속 20km 이하로 감속하십시오.")
+    if req.category == "elder":
+        second = pick(
+            "급하게 걷지 말고 발밑의 턱과 경사를 살피며 이동하세요.",
+            "해가 진 뒤에는 밝은 색 옷을 입어 운전자가 알아보기 쉽게 하세요.",
+            "지팡이나 손수레가 있다면 차도에 내려서기 전에 한 번 더 멈추세요.",
+            "몸을 돌려 뒤에서 도는 차량까지 확인한 뒤 걸음을 옮기세요.",
+            "건너는 도중에는 뒤돌아 가지 말고 주변 차량과 눈을 맞추세요.",
+        )
     else:
-        driver_rules.append("야간 및 조명 사각지대 주행 시 전방 주시를 엄수하고 횡단 대기자가 있는지 재확인하십시오.")
+        second = pick(
+            "주차된 차 사이에서 갑자기 차도로 나가지 마세요.",
+            "건너는 동안 휴대전화는 주머니에 넣고 좌우를 보세요.",
+            "손을 들어 운전자에게 알리고 눈이 마주친 뒤 건너세요.",
+            "친구와 장난치거나 뛰지 말고 한 줄로 걸으세요.",
+            "우산이나 모자가 눈을 가리지 않게 하고 차를 살피세요.",
+        )
+    return [first, second]
 
-    # 보행약자 맞춤 행동 수칙
-    ped_rules = []
-    if not has_countdown:
-        ped_rules.append("신호 잔여시간표시기가 설치되어 있지 않으므로 녹색 신호가 깜빡일 때는 절대 무리하게 진입하지 마십시오.")
-    else:
-        ped_rules.append("녹색 신호 잔여 시간이 10초 이하일 때는 다음 신호를 기다리고 여유 있게 건너십시오.")
 
-    if target == "elder":
-        ped_rules.append("야간이나 우천 시에는 운전자의 시인성 확보를 위해 밝은 색 옷이나 반사 용품을 착용하십시오.")
-    elif target == "child":
-        ped_rules.append("횡단보도를 건널 때는 스마트폰을 보지 말고 길 좌우를 살피며 운전자와 눈을 맞추고 건너십시오.")
-    else:
-        ped_rules.append("녹색 신호가 켜진 직후 바로 내려서지 말고 급출발 또는 꼬리물기 차량이 완전히 멈췄는지 확인하십시오.")
+def build_driver_rules(req):
+    who = "어르신" if req.category == "elder" else "어린이"
+    first = pick(
+        f"{who}이 보이면 횡단보도 앞에서 일단 멈추고 기다리십시오.",
+        f"{who} 보행이 많은 구간이니 진입 전에 속도를 줄이십시오.",
+        f"주정차 차량 뒤에서 {who}이 나올 수 있으니 서행하십시오.",
+    )
+    second = pick(
+        "우회전할 때는 사각지대를 눈으로 한 번 더 확인하십시오.",
+        "야간에는 전방 주시를 유지하고 천천히 지나가십시오.",
+        "횡단보도 주변에서는 앞지르기와 주정차를 하지 마십시오.",
+    )
+    return [first.replace("어린이이", "어린이가").replace("어르신이", "어르신이"), second]
 
-    # 천안시 맞춤 인프라 개선 제언
-    infra_recs = []
-    if not has_countdown:
-        infra_recs.append("보행신호 잔여시간표시기 우선 신설 및 교통약자 맞춤 보행신호 시간 3~5초 연장")
-    if not has_bump:
-        infra_recs.append("교차로 진입 전방 30m 지점에 고원식 횡단보도 또는 표준 규격 과속방지턱 2개소 신설")
-    if not has_cctv:
-        infra_recs.append("횡단보도 사각지대 해소를 위한 천안시 스마트 불법주정차 단속 및 방범CCTV 1대 추가 확충")
-    if "4지" in road_shape or "교차로" in road_shape:
-        infra_recs.append("야간 보행자 투광기 증설 및 시인성 향상을 위한 바닥형 보행신호등(스마트 횡단보도) 도입")
-    if not has_zone and target in ["child", "elder"]:
-        infra_recs.append(f"사고 다발 지점 반경 300m 이내 천안시 조례 기반 {'어린이보호구역' if target == 'child' else '노인보호구역'} 신규 지정 검토")
 
-    if len(infra_recs) < 2:
-        infra_recs.append("보차분리용 안전펜스 설치 및 활주로형 도로표지병 구축을 통한 야간 유도선 강화")
+def build_infra(req):
+    recs = []
+    if not req.ped_light_count:
+        recs.append("보행신호등 설치 필요성 현장 조사")
+    elif not req.countdown_count:
+        recs.append("보행신호 잔여시간표시기 설치 검토")
+    if not req.bump_count:
+        recs.append("횡단 지점 앞 과속방지턱 또는 고원식 횡단보도 설치 검토")
+    if not req.cctv_count:
+        recs.append("불법 주정차 단속 CCTV 설치 검토")
+    recs.extend(["야간 조명과 노면 표시 보강", "보도와 차도를 나누는 안전펜스 검토"])
+    return recs[:3]
 
-    completion_obj = {
-        "risk_level": risk_level,
-        "comprehensive_diagnosis": diagnosis,
-        "driver_rules": driver_rules[:2],
-        "pedestrian_rules": ped_rules[:2],
-        "infrastructure_recommendations": infra_recs[:3],
+
+def generate_single_example(spot, records, idx):
+    """입력과 정답이 어긋나지 않는 훈련 데이터 1건 생성."""
+    while True:
+        req = build_request(spot, records, idx)
+        ped_rules = build_ped_rules(req)
+        driver_rules = build_driver_rules(req)
+        if all(is_rule_consistent(r, req) for r in ped_rules):
+            break
+    completion = {
+        "risk_level": rate_risk(req),
+        "comprehensive_diagnosis": build_diagnosis(req),
+        "driver_rules": driver_rules,
+        "pedestrian_rules": ped_rules,
+        "infrastructure_recommendations": build_infra(req),
     }
-
     return {
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
-            {"role": "user", "content": prompt_content},
-            {"role": "assistant", "content": json.dumps(completion_obj, ensure_ascii=False)},
+            {"role": "system", "content": FINE_TUNE_SYSTEM},
+            {"role": "user", "content": build_tips_prompt(req)},
+            {"role": "assistant", "content": json.dumps(completion, ensure_ascii=False)},
         ]
     }
 
@@ -354,51 +384,26 @@ def generate_single_example(spot, acc_record, lights_info, variation_idx=0):
 def main():
     os.makedirs(OUTPUT_DIR, exist_ok=True)
     raw_records = load_raw_accident_records()
-    traffic_lights = load_traffic_lights()
-
     print(f"천안시 실측 사고 원표 엑셀 레코드 {len(raw_records)}건 로드 완료")
-    print(f"천안시 신부동·두정동 신호등 공간 매핑 데이터 {len(traffic_lights)}건 로드 완료")
 
+    # 10개 거점 x 35개 환경 변형 = 350건
     dataset = []
-    # 10대 주요 거점 x 35개 환경 변형 = 350건 정형 데이터 생성
     for spot in CHEONAN_SPOTS:
-        relevant_records = [
-            r for r in raw_records
-            if (spot["district"] in r["sgg"] or (("동남구" in spot["district"]) and ("동남구" in r["sgg"])))
-        ]
-        if not relevant_records:
-            relevant_records = raw_records
-
+        records = [r for r in raw_records if r["sgg"] and r["sgg"] in spot["district"]] or raw_records
         for i in range(35):
-            acc_record = relevant_records[i % len(relevant_records)] if relevant_records else None
-            item = generate_single_example(spot, acc_record, traffic_lights, variation_idx=i)
-            dataset.append(item)
+            dataset.append(generate_single_example(spot, records, len(dataset)))
 
-    # 데이터 순서 무작위 셔플
     random.shuffle(dataset)
-
-    # 전체 통합 데이터셋 저장
-    with open(DATASET_PATH, "w", encoding="utf-8") as f:
-        for entry in dataset:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-
-    # 학습용(85%) 및 검증용(15%) 데이터 분할 저장
     split_idx = int(len(dataset) * 0.85)
-    train_data = dataset[:split_idx]
-    valid_data = dataset[split_idx:]
-
-    with open(TRAIN_PATH, "w", encoding="utf-8") as f:
-        for entry in train_data:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-
-    with open(VALID_PATH, "w", encoding="utf-8") as f:
-        for entry in valid_data:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
-
-    print(f"총 {len(dataset)}건의 학습 데이터 생성이 성공적으로 완료되었습니다.")
-    print(f" - 전체 데이터셋:  {DATASET_PATH} ({len(dataset)}건)")
-    print(f" - 학습용 데이터:  {TRAIN_PATH} ({len(train_data)}건)")
-    print(f" - 검증용 데이터:  {VALID_PATH} ({len(valid_data)}건)")
+    for path, rows in (
+        (DATASET_PATH, dataset),
+        (TRAIN_PATH, dataset[:split_idx]),
+        (VALID_PATH, dataset[split_idx:]),
+    ):
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            for entry in rows:
+                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        print(f" - {path} ({len(rows)}건)")
 
 
 if __name__ == "__main__":
