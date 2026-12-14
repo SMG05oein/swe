@@ -435,41 +435,13 @@ def build_default_tips(req: TipsRequest) -> TipsResponse:
         source="default_text"
     )
 
-FINE_TUNE_SYSTEM = """
-당신은 천안시 교통약자 보행 안전 유의점 생성 AI입니다.
-
-입력받은 사고 통계와 안전시설 정보를 바탕으로
-어린이 또는 어르신을 위한 안전 유의점을 작성하세요.
-
-반드시 아래 5개 항목을 모두 포함한 JSON 객체만 반환하세요.
-
-{
-  "risk_level": "주의",
-  "comprehensive_diagnosis": "사고 통계와 시설 정보를 바탕으로 한 간단한 위험 진단",
-  "driver_rules": [
-    "운전자 안전 수칙 1",
-    "운전자 안전 수칙 2"
-  ],
-  "pedestrian_rules": [
-    "보행자 안전 수칙 1",
-    "보행자 안전 수칙 2"
-  ],
-  "infrastructure_recommendations": [
-    "안전시설 개선 제안 1",
-    "안전시설 개선 제안 2"
-  ]
-}
-
-규칙:
-1. JSON 외의 설명이나 마크다운을 출력하지 마세요.
-2. 위의 영어 키 이름을 정확하게 유지하세요.
-3. 입력 데이터에 없는 사고나 시설 정보를 지어내지 마세요.
-4. 확인되지 않은 시설을 실제로 없다고 단정하지 마세요.
-5. 안전 유의점은 구체적이고 이해하기 쉽게 작성하세요.
-6. 각 항목은 짧고 명확하게 작성하세요.
-7. 법적 의무를 근거 없이 만들어내지 마세요.
-"""
-
+# Must stay identical to the training system prompt (Back/AI/generate_dataset.py imports it)
+FINE_TUNE_SYSTEM = (
+    "당신은 도로교통공단 및 천안시 교통안전 전문 진단 AI 어드바이저입니다. "
+    "교통사고 다발 지점의 실측 사상자 규모와 반경 300m 내 안전시설 결측 데이터를 종합 분석하여 "
+    "위험도 등급, 구조적 원인 진단, 운전자 및 보행약자 맞춤 행동 수칙, 천안시 맞춤 인프라 개선안을 "
+    "엄격한 JSON 규격으로 반환하십시오."
+)
 
 
 def _clean_tip_lines(items: List[str], limit: int = 3) -> List[str]:
@@ -486,70 +458,118 @@ def _clean_tip_lines(items: List[str], limit: int = 3) -> List[str]:
     return cleaned
 
 
-def map_diagnosis_to_tips(parsed: dict, req: TipsRequest) -> TipsResponse:
-    """Map fine-tuned diagnose JSON → guardian/pedestrian tips for the UI."""
-    diagnosis = str(parsed.get("comprehensive_diagnosis") or "").strip()
-    ped_rules = parsed.get("pedestrian_rules") or []
-    driver_rules = parsed.get("driver_rules") or []
-    infra = parsed.get("infrastructure_recommendations") or []
-    if not isinstance(ped_rules, list):
-        ped_rules = [str(ped_rules)]
-    if not isinstance(driver_rules, list):
-        driver_rules = [str(driver_rules)]
-    if not isinstance(infra, list):
-        infra = [str(infra)]
-
-    who = "어르신" if req.category == "elder" else "어린이"
-    guardian: List[str] = []
-    if diagnosis:
-        guardian.append(diagnosis)
-    guardian.extend(_clean_tip_lines([str(x) for x in ped_rules], 2))
-    if infra:
-        guardian.append(f"보호자 참고: {str(infra[0]).strip()}")
-    if req.missing_labels:
-        guardian.append(
-            f"이 구간은 {', '.join(req.missing_labels)} 데이터가 취약하니 {who}과 함께 횡단할 때 시야를 확보하세요."
-        )
-
-    pedestrian = _clean_tip_lines([str(x) for x in ped_rules], 2)
-    if not pedestrian and driver_rules:
-        pedestrian = _clean_tip_lines([str(x) for x in driver_rules], 2)
-
-    guardian = _clean_tip_lines(guardian, 3)
-    if not guardian:
-        raise ValueError("empty mapped tips")
-
-    return TipsResponse(
-        guardianTips=guardian,
-        pedestrianTips=pedestrian or guardian[:1],
-        source="ollama_ai",
-        diagnosis=diagnosis or None,
-        risk_level=str(parsed.get("risk_level") or "") or None,
-    )
-
-
-
-async def _generate_tips_impl(
-    req: TipsRequest,
-    llm_host: str,
-    default_guidance
-):
-
-
-    """Fine-tuned diagnose prompt → map to tips. No default_text fallback."""
-    cache_key = (
-        f"tips_v2:{req.spot_nm}:{req.category}:{req.checklist_score}:"
-        f"{req.deaths}:{req.casualties}:{req.cctv_count}:{req.bump_count}:"
-        f"{req.ped_light_count}:{req.countdown_count}"
-    )
-    cached = cache.get(cache_key)
-    if cached and getattr(cached, "source", None) == "ollama_ai":
-        return cached
-
+def _accident_counts(req: TipsRequest):
     deaths = req.deaths or 0
     serious = req.serious or 0
     minor = req.minor or 0
     casualties = req.casualties or (deaths + serious + minor)
+    return deaths, serious, minor, casualties
+
+
+def build_fact_diagnosis(req: TipsRequest) -> str:
+    """Statistics sentence written from the request only, never by the model."""
+    deaths, serious, minor, casualties = _accident_counts(req)
+    occ = req.occrrnc_cnt or 0
+    if not occ and not casualties:
+        return "이 지점은 등록된 사고 통계가 없어 시설 점검 결과를 기준으로 안내합니다."
+
+    facts = []
+    if occ:
+        facts.append(f"사고 {occ}건")
+    if casualties:
+        parts = [f"{name} {n}명" for name, n in (("사망", deaths), ("중상", serious), ("경상", minor)) if n]
+        detail = f"({', '.join(parts)})" if parts else ""
+        facts.append(f"사상자 {casualties}명{detail}")
+    return f"{req.year}년 통계에서 이 지점은 {', '.join(facts)}이 확인됩니다."
+
+
+def rate_risk(req: TipsRequest) -> str:
+    deaths, serious, _, casualties = _accident_counts(req)
+    severe_rate = round(((deaths + serious) / casualties) * 100) if casualties > 0 else 0
+    if deaths > 0 or severe_rate >= 50 or casualties >= 4:
+        return "심각 위험"
+    if casualties >= 2 or severe_rate >= 25:
+        return "경고 등급"
+    return "주의"
+
+
+def is_rule_consistent(text: str, req: TipsRequest) -> bool:
+    """Reject model sentences that contradict or presume data the request does not have."""
+    if re.search(r"[A-Za-z]{2,}", text.replace("CCTV", "").replace("km", "")):
+        return False
+    if re.search(r"사망|치명|사상", text):
+        return False
+    if re.search(r"부재|결측|미설치|설치되어 있지|없으므로", text):
+        return False
+    if not req.ped_light_count and "신호" in text:
+        return False
+    if not req.countdown_count and "잔여" in text:
+        return False
+    if not req.has_zone and "보호구역" in text:
+        return False
+    if req.category == "elder":
+        return "어린이" not in text
+    return not re.search(r"어르신|고령|노인", text)
+
+
+def _guardian_advice(req: TipsRequest) -> str:
+    with_who = "어르신과" if req.category == "elder" else "어린이와"
+    if not req.ped_light_count:
+        return f"보행신호가 확인되지 않는 곳에서는 {with_who} 함께 차가 완전히 멈춘 것을 보고 건너세요."
+    if not req.countdown_count:
+        return f"남은 시간을 알 수 없는 신호에서는 {with_who} 함께 다음 녹색 신호를 기다리세요."
+    if not req.bump_count:
+        return f"차량 속도가 빠를 수 있으니 {with_who} 걸을 때는 차도 쪽에 서 주세요."
+    return f"{with_who} 건너기 전에 모퉁이를 도는 차량까지 함께 확인하세요."
+
+
+def _fallback_pedestrian_rules(req: TipsRequest) -> List[str]:
+    first = (
+        "녹색 신호로 바뀌어도 차가 멈췄는지 먼저 확인하세요."
+        if req.ped_light_count
+        else "건너기 전에 멈춰 서서 왼쪽과 오른쪽의 차를 확인하세요."
+    )
+    second = (
+        "급하게 건너지 말고 발밑의 턱을 살피며 천천히 걸으세요."
+        if req.category == "elder"
+        else "주차된 차 사이로 갑자기 나가지 마세요."
+    )
+    return [first, second]
+
+
+def map_diagnosis_to_tips(parsed: dict, req: TipsRequest) -> TipsResponse:
+    """Facts come from the request; model pedestrian rules are used only if consistent with them."""
+    ped_rules = parsed.get("pedestrian_rules") or []
+    if not isinstance(ped_rules, list):
+        ped_rules = [str(ped_rules)]
+
+    diagnosis = build_fact_diagnosis(req)
+    with_who = "어르신과" if req.category == "elder" else "어린이와"
+    guardian: List[str] = [diagnosis]
+    if req.missing_labels:
+        guardian.append(
+            f"점검에서 확인되지 않은 시설({', '.join(req.missing_labels)})이 있으니 {with_who} 건널 때 좌우를 더 살펴 주세요."
+        )
+    guardian.append(_guardian_advice(req))
+
+    accepted = [str(x) for x in ped_rules if is_rule_consistent(str(x), req)]
+    pedestrian: List[str] = []
+    for line in _clean_tip_lines(accepted, 2) + _fallback_pedestrian_rules(req):
+        if line not in pedestrian and line not in guardian:
+            pedestrian.append(line)
+
+    return TipsResponse(
+        guardianTips=guardian[:3],
+        pedestrianTips=pedestrian[:2],
+        source="ollama_ai",
+        diagnosis=diagnosis,
+        risk_level=rate_risk(req),
+    )
+
+
+def build_tips_prompt(req: TipsRequest) -> str:
+    """User prompt sent to the model; the training data uses the same format."""
+    deaths, serious, minor, casualties = _accident_counts(req)
     occ = req.occrrnc_cnt or casualties
     severe_rate = round(((deaths + serious) / casualties) * 100) if casualties > 0 else 0
     target_name = (
@@ -559,7 +579,7 @@ async def _generate_tips_impl(
     )
     missing = ", ".join(req.missing_labels or []) or "특이 결측 없음"
 
-    prompt = (
+    return (
         f"지점명: {req.spot_nm}\n"
         f"권역: {req.district or '천안시'}\n"
         f"사고유형: {target_name}\n"
@@ -575,6 +595,22 @@ async def _generate_tips_impl(
         f"결측시설 요약: {missing}\n"
         "위 실측 데이터를 근거로만 진단하고, 일반론만 나열하지 마십시오."
     )
+
+
+async def _generate_tips_impl(
+    req: TipsRequest,
+    llm_host: str,
+    default_guidance
+):
+
+
+    """Fine-tuned diagnose prompt → map to tips. No default_text fallback."""
+    cache_key = f"tips_v3:{req.model_dump_json()}"
+    cached = cache.get(cache_key)
+    if cached and getattr(cached, "source", None) == "ollama_ai":
+        return cached
+
+    prompt = build_tips_prompt(req)
 
     payload = {
         "model": OLLAMA_MODEL,
