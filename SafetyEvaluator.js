@@ -47,19 +47,30 @@ export class SafetyEvaluator {
           continue; 
         }
 
-        totalAvailableScore += item.score;
-
         const count = this.countFacilityWithinRadius(zone, facilityData.facilities, item.facility, criteria.radius_m || 300);
         let isMet = false;
 
-        if (item.rule === "min_count") {
+        if (item.rule === "max_speed") {
+          // 제한속도는 반경 안 단속카메라 정보로만 확인할 수 있으므로,
+          // 카메라가 없으면 "미충족"이 아니라 "정보 없음"으로 보고 감점하지 않음
+          const speed = this.getSpeedLimitWithinRadius(zone, facilityData.facilities, item.facility, criteria.radius_m || 300);
+          if (speed === null) {
+            evaluatedItems.push({
+              id: item.id,
+              name: item.name,
+              status: "no_data",
+              count: null
+            });
+            continue;
+          }
+          isMet = speed <= item.value;
+        } else if (item.rule === "min_count") {
           isMet = count >= item.value;
         } else if (item.rule === "max_count") {
           isMet = count <= item.value;
-        } else if (item.rule === "max_speed") {
-          const speed = this.getSpeedLimitWithinRadius(zone, facilityData.facilities, item.facility, criteria.radius_m || 300);
-          isMet = speed !== null && speed <= item.value;
         }
+
+        totalAvailableScore += item.score;
 
         if (isMet) {
           earnedScore += item.score;
